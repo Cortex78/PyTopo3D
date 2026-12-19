@@ -33,7 +33,7 @@ jobs:
           # setuptools is needed by tests/test_packaging.py (find_packages) and is no
           # longer bundled in Python 3.12+ venvs.
           pip install setuptools numpy scipy matplotlib pandas scikit-image \
-                      networkx pillow plotly tqdm trimesh psutil pytest
+                      networkx pillow plotly tqdm trimesh psutil pytest scikit-fmm
 
       - name: Fetch the historical solver for same-host comparisons
         run: |

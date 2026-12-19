@@ -42,6 +42,11 @@ dev = [
     "jupyter",
     "jupyterlab",
 ]
+sdf = [
+    # Fast marching for signed distance output. OpenVDB exchange uses the
+    # openvdb module from conda-forge, which is not published on PyPI.
+    "scikit-fmm",
+]
 gpu = [
     # The [ctk] extra bundles the CUDA toolkit (libraries + headers) as wheels, so GPU
     # acceleration works without a separate system CUDA install. For CUDA 11.x, use

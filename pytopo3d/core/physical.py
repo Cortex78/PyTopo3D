@@ -48,8 +48,9 @@ def initial_value(fraction, beta):
 class DensityMap:
     """Free design variables are zero on both masks. Solids are set after filtering."""
 
-    def __init__(self, H, Hs, excluded, solid, xp):
+    def __init__(self, H, Hs, excluded, solid, xp, weights=None):
         self.H = H
+        self.weights = weights
         self.Hs = Hs
         self.excluded = excluded
         self.solid = solid
@@ -63,14 +64,19 @@ class DensityMap:
             rho[self.solid] = 1.0
         return rho, derivative
 
+    def volume(self, x, beta):
+        """Physical material volume in cells, weighted by occupancy if given."""
+        rho = self(x, beta)[0]
+        return float(rho.sum() if self.weights is None else (rho * self.weights).sum())
+
     def feasible(self, x, beta, target):
         """Rebalance a beta transition before taking any OC moves at that stage."""
-        if float(self(x, beta)[0].sum()) <= target:
+        if self.volume(x, beta) <= target:
             return x
         lo, hi = 0.0, 1.0
         for _ in range(40):
             mid = (lo + hi) / 2
-            if float(self(x * mid, beta)[0].sum()) <= target:
+            if self.volume(x * mid, beta) <= target:
                 lo = mid
             else:
                 hi = mid

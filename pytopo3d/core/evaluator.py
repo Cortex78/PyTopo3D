@@ -34,6 +34,7 @@ class ComplianceEvaluator:
         obstacle_mask: np.ndarray,
         E0: float = 1.0,
         Emin: float = 1e-9,
+        weights=None,
         xp=np,
     ) -> None:
         self.xp = xp
@@ -51,6 +52,8 @@ class ComplianceEvaluator:
         self.obstacle_mask = obstacle_mask
         self.E0 = E0
         self.Emin = Emin
+        # Material fraction of each cell (finite cell method), or None for full cells.
+        self.weights = weights
 
     def _adjoint(self, field):
         """Pull a physical derivative back through M D^-1 H M."""
@@ -63,7 +66,10 @@ class ComplianceEvaluator:
         """Return compliance and derivatives with respect to the design variables."""
         xp = self.xp
         delta = self.E0 - self.Emin
-        modulus = self.Emin + delta * xPhys**penal
+        if self.weights is None:
+            modulus = self.Emin + delta * xPhys**penal
+        else:
+            modulus = self.Emin + delta * self.weights * xPhys**penal
         values = xp.kron(modulus.ravel(order="F"), self.KE.ravel())
         self.K.data.fill(0)
         xp.add.at(self.K.data, self.dup2uniq, values)
@@ -89,8 +95,13 @@ class ComplianceEvaluator:
         if not np.isfinite(c) or c <= 0:
             raise RuntimeError(f"Invalid compliance: {c}. Check boundary conditions and rescale extreme loads.")
         dc = -penal * delta * xPhys ** (penal - 1) * energy
+        if self.weights is not None:
+            dc *= self.weights
         if projection_derivative is None:
-            dv = xp.ones_like(xPhys)
+            dv = xp.ones_like(xPhys) if self.weights is None else self.weights.copy()
+        elif self.weights is not None:
+            dc *= projection_derivative
+            dv = self.weights * projection_derivative
         else:
             dc *= projection_derivative
             dv = projection_derivative.copy()

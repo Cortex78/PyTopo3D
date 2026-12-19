@@ -93,7 +93,7 @@ def _boundary(nelx, nely, nelz, obstacle_mask, force_field, support_mask, solid_
     return obstacle_mask, design_nele, ndof, F, free, fixed
 
 
-def _evaluator(shape, rmin, obstacle_mask, solid_mask, ndof, F, free, use_gpu):
+def _evaluator(shape, rmin, obstacle_mask, solid_mask, ndof, F, free, use_gpu, weights=None):
     nely, nelx, nelz = shape
     gpu = HAS_CUPY and use_gpu
     if use_gpu and not gpu:
@@ -102,11 +102,19 @@ def _evaluator(shape, rmin, obstacle_mask, solid_mask, ndof, F, free, use_gpu):
     xp = cp if gpu else np
     logger.info("Linear solver: %s", solver_name)
     H, Hs = build_filter(nelx, nely, nelz, rmin)
+    if weights is not None:
+        # Finite cell weighting: filtered = H (w x) / H (w (1 - solid)). Scaling
+        # the columns of H carries the weights through the filter and its adjoint.
+        H = (H @ sp.diags(weights.ravel(order="F"))).tocsr()
+        Hs = np.asarray(H.sum(axis=1)).ravel()
     # Remove passive cells from the filter average. Obstacles retain their
     # legacy zero weights in the numerator and full weights in the denominator.
     if solid_mask is not None:
         Hs = H @ (~solid_mask).ravel(order="F").astype(float)
         Hs[solid_mask.ravel(order="F")] = 1.0
+    if weights is not None:
+        # Excluded rows can have no weighted neighbour; their output is overwritten.
+        Hs[Hs == 0] = 1.0
     edof, rows, cols = build_edof(nelx, nely, nelz)
     i, j, scatter = _make_scatter_map(rows - 1, cols - 1, ndof)
     del rows, cols
@@ -131,6 +139,7 @@ def _evaluator(shape, rmin, obstacle_mask, solid_mask, ndof, F, free, use_gpu):
         H=H,
         Hs=Hs,
         obstacle_mask=mask,
+        weights=None if weights is None else xp.asarray(weights),
         xp=xp,
     )
     del scatter, edof
@@ -164,6 +173,8 @@ def top3d(
     beta_continuation: bool = True,
     penal_continuation: bool = False,
     continuation_interval: int = 50,
+    occupancy: Optional[np.ndarray] = None,
+    occupancy_floor: float = 1e-3,
 ) -> Union[np.ndarray, Tuple[np.ndarray, Dict[str, Any]]]:
     """Solve a single load case, returning physical density indexed [y, x, z].
 
@@ -181,6 +192,11 @@ def top3d(
     optionally reserves supports. projection enables a smooth Heaviside with staged beta
     by default. penal_continuation independently ramps the SIMP exponent.
     See docs/verification/output-quality.md.
+
+    occupancy, an array [y, x, z] in [0, 1], gives the material fraction of
+    each cell (finite cell method, see docs/sdf.md). Stiffness, volume and the
+    density filter are weighted by it, the budget is volfrac times the total
+    occupancy, and cells below occupancy_floor are excluded. None keeps full cells.
     """
     for name, value in dict(
         nelx=nelx, nely=nely, nelz=nelz, maxloop=maxloop, history_frequency=history_frequency,
@@ -207,6 +223,17 @@ def top3d(
         continuation_interval,
     )
     shape = (nely, nelx, nelz)
+    if occupancy is not None:
+        occupancy = np.asarray(occupancy)
+        if (
+            occupancy.shape != shape or occupancy.dtype.kind not in "fiu"
+            or not np.isfinite(occupancy).all() or occupancy.min() < 0 or occupancy.max() > 1
+        ):
+            raise ValueError(f"occupancy must be a real array in [0, 1] of shape {shape}")
+        if isinstance(occupancy_floor, bool) or not 0 < occupancy_floor < 1:
+            raise ValueError("occupancy_floor must be in (0, 1)")
+        thin = occupancy < occupancy_floor
+        obstacle_mask = thin if obstacle_mask is None else (np.asarray(obstacle_mask) | thin)
     obstacle_mask, design_nele, ndof, F, free, fixed = _boundary(
         nelx, nely, nelz, obstacle_mask, force_field, support_mask, solid_mask
     )
@@ -217,23 +244,33 @@ def top3d(
         obstacle_mask=obstacle_mask, preserve_loads=preserve_loads,
         preserve_supports=preserve_supports,
     )
+    weights = None
+    measure = design_nele
     count = int(np.count_nonzero(solid_mask))
-    target = volfrac * design_nele
-    if count > target + 1e-12:
+    reserved = count
+    if occupancy is not None:
+        weights = np.where(obstacle_mask, 0.0, occupancy.astype(float))
+        measure = float(weights.sum())
+        reserved = float(weights[solid_mask].sum())
+    target = volfrac * measure
+    if reserved > target + 1e-12:
         raise ValueError(
-            f"solid_mask exceeds the volume budget ({count} cells required, {target:g} available). "
+            f"solid_mask exceeds the volume budget ({reserved:g} cells required, {target:g} available). "
             "Check automatic load and support preservation and prescribed solids."
         )
     if not count:
         solid_mask = None
-    ev, solver_name = _evaluator(shape, rmin, obstacle_mask, solid_mask, ndof, F, free, use_gpu)
+    ev, solver_name = _evaluator(
+        shape, rmin, obstacle_mask, solid_mask, ndof, F, free, use_gpu, weights
+    )
     capacity = None
     if (projection or count) and obstacle_mask.any():
         # Upper bound at the midpoint, independent of beta. Ignore the budget
         # here so an impossible connection is never blamed on the optimizer.
         xp = ev.xp
         mapping = DensityMap(
-            ev.H, ev.Hs, ev.obstacle_mask, xp.asarray(solid_mask) if count else None, xp
+            ev.H, ev.Hs, ev.obstacle_mask, xp.asarray(solid_mask) if count else None, xp,
+            ev.weights,
         )
         upper, _ = mapping((~ev.obstacle_mask).astype(float), 0.0)
         cells = (cp.asnumpy(upper) if xp is not np else upper) >= 0.5 - 1e-12
@@ -257,6 +294,7 @@ def top3d(
         history_frequency,
         return_info,
         convergence_steps=int(convergence_steps),
+        measure=measure,
     )
     density = result[0] if return_info or save_history else result
     contact = _connectivity(density >= 0.5, _interfaces(shape, free, fixed, F))
@@ -274,6 +312,13 @@ def top3d(
         )
         if capacity is not None:
             result[1]["filter_capacity"] = capacity
+        if weights is not None:
+            result[1]["occupancy"] = dict(
+                design_cells=measure,
+                partial_cells=int(np.count_nonzero((weights > 0) & (weights < 1))),
+                excluded_cells=int(np.count_nonzero(obstacle_mask)),
+                floor=float(occupancy_floor),
+            )
     return result
 
 
@@ -291,22 +336,37 @@ def _iterate(
     return_info,
     *,
     convergence_steps=3,
+    measure=None,
 ):
-    """Run OC with an assembled evaluator, including the MBB verification fixture."""
+    """Run OC with an assembled evaluator, including the MBB verification fixture.
+
+    measure is the available volume in cells: design_nele for full cells, the
+    total occupancy with finite cell weights.
+    """
     shape = ev.shape
-    count = int(np.count_nonzero(solid_mask)) if solid_mask is not None else 0
-    target = volfrac * design_nele
     xp, mask = ev.xp, ev.obstacle_mask
+    weights = getattr(ev, "weights", None)
+    if weights is None:
+        measure = design_nele
+        count = int(np.count_nonzero(solid_mask)) if solid_mask is not None else 0
+    else:
+        count = float(weights[xp.asarray(solid_mask)].sum()) if solid_mask is not None else 0
+    target = volfrac * measure
     gpu = xp is not np
-    physical = DensityMap(ev.H, ev.Hs, mask, xp.asarray(solid_mask) if count else None, xp)
+    physical = DensityMap(
+        ev.H, ev.Hs, mask, xp.asarray(solid_mask) if count else None, xp, weights
+    )
     fixed_design = bool(count > 0 and target <= count + 1e-12)
     stage = len(schedule) - 1 if fixed_design else 0
     _, beta, power = schedule[stage]
     fraction = (
-        0.0 if fixed_design else ((target - count) / (design_nele - count) if count else volfrac)
+        0.0 if fixed_design else ((target - count) / (measure - count) if count else volfrac)
     )
     x = xp.full(shape, float(initial_value(fraction, beta)))
     x[mask] = 0.0
+    def physical_measure(rho):
+        return float(rho.sum()) if weights is None else float((rho * weights).sum())
+
     history = {}
     if save_history:
         history.update(
@@ -338,7 +398,7 @@ def _iterate(
                 c, dc, dv = ev.evaluate(rho, power)
             else:
                 c, dc, dv = ev.evaluate(rho, power, derivative)
-            volume = float(rho.sum()) / design_nele
+            volume = physical_measure(rho) / measure
             logger.info("State %d: Obj=%.8g, Vol=%.6f", step, c, volume)
             if save_history and (
                 done or step % history_frequency == 0 or step == schedule[stage][0]
@@ -362,9 +422,9 @@ def _iterate(
                 ev.Hs,
                 x.size,
                 mask,
-                design_nele,
+                measure,
                 use_gpu=gpu,
-                physical_volume=(lambda trial: physical(trial, beta)[0].sum())
+                physical_volume=(lambda trial: physical.volume(trial, beta))
                 if beta or count
                 else None,
                 damping=min(0.5, 1.5 / beta) if beta else 0.5,
@@ -404,7 +464,7 @@ def _iterate(
             penal=power,
             final_stage=final_stage,
             solid_elements=count,
-            free_material_volume=volume * design_nele - count,
+            free_material_volume=volume * measure - count,
         )
         return result, history
     return result

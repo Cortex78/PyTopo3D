@@ -9,6 +9,7 @@ Install with python -m pip install pytopo3d==0.5.0. Use the Python package from 
 - [CPU quickstart](https://raw.githubusercontent.com/jihoonkim888/PyTopo3D/main/docs/quickstart.md)
 - [Python API and STL workflow](https://raw.githubusercontent.com/jihoonkim888/PyTopo3D/main/docs/python-api.md)
 - [Supported problems](https://raw.githubusercontent.com/jihoonkim888/PyTopo3D/main/docs/capabilities.md)
+- [Signed distance fields in and out, without meshes](https://raw.githubusercontent.com/jihoonkim888/PyTopo3D/main/docs/sdf.md)
 - [Limits including multiple load cases and stress constraints](https://raw.githubusercontent.com/jihoonkim888/PyTopo3D/main/docs/limitations.md)
 - [Troubleshooting](https://raw.githubusercontent.com/jihoonkim888/PyTopo3D/main/docs/troubleshooting.md)
 - [Load preservation and output verification](https://raw.githubusercontent.com/jihoonkim888/PyTopo3D/main/docs/verification/output-quality.md)
@@ -25,6 +26,7 @@ Install with python -m pip install pytopo3d==0.5.0. Use the Python package from 
 - [CUDA with CPU comparison](https://raw.githubusercontent.com/jihoonkim888/PyTopo3D/main/examples/06_gpu.py)
 - [STL output](https://raw.githubusercontent.com/jihoonkim888/PyTopo3D/main/examples/07_export_stl.py)
 - [Bracket with custom boundary conditions](https://raw.githubusercontent.com/jihoonkim888/PyTopo3D/main/examples/08_bracket.py)
+- [Field-defined bracket with field output](https://raw.githubusercontent.com/jihoonkim888/PyTopo3D/main/examples/12_sdf_bracket.py)
 
 ## Verification
 

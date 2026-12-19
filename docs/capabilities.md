@@ -18,5 +18,6 @@ and [limitations](limitations.md) before designing a comparison.
 | Explore several load paths | Distribute one vertical load over several patches | [Vault, canopy and bridge](../examples/09_load_paths.py) |
 | Reserve a cylindrical clearance | Exclude cells along the length of the beam | [Channel](../examples/10_channel.py) |
 | Preserve mounting pads and check exports | Automatic load pads, optional support pads and projection, binary and STL reanalysis | [Output quality](../examples/11_output_quality.py) |
+| Define and return geometry as signed distance fields | Sub-cell occupancy, world frame, fast-marching distance output, point map and OpenVDB exchange | [Field bracket](../examples/12_sdf_bracket.py) |
 
 See [sample results and geometry checks](gallery.md) for worked examples.

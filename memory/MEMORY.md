@@ -13,6 +13,14 @@ the refined grids with the three-update rule. Keep the 0.5.0 animation
 and reproduction instructions separate. Record the Rotor repeat that
 reached its limit alongside the two runs that stopped at 1,837.
 
+### 2026-12-19 | Signed distance fields
+
+[`pytopo3d.sdf`](../docs/sdf.md) takes fields and returns fields with a
+world frame. `top3d(occupancy=...)` weights stiffness, volume and filter
+by the cell material fraction. The golden master applies only without
+`occupancy`. A test forbids mesh imports in the package. nTop reading of
+the point maps and VDB grids is not yet verified.
+
 ### 2026-12-19 | Development stopping rule
 
 Require three consecutive qualifying final-stage updates by default.

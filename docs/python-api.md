@@ -35,6 +35,9 @@ top3d(nelx, nely, nelz, volfrac, penal, rmin, disp_thres,
 | convergence_steps | Positive integer. Require three consecutive qualifying updates in the final stage by default. Set to 1 to recover the previous rule. |
 | use_gpu | Request CuPy. Check the reported solver. The returned density is a NumPy array on both paths. |
 
+To define the problem with signed distance fields and receive fields in
+world units, see [signed distance fields in and out](sdf.md).
+
 ## Interpret the result
 
 The default return is the physical density `rho[y, x, z]`. With
