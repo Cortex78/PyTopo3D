@@ -27,6 +27,11 @@ if HAS_CUPY:
     import cupy as cp
     import cupyx.scipy.sparse as cusp
 
+# With exclusions, build the stiffness, free DOFs and density filter over the
+# active (non-excluded) cells only. False restores the full-box structures;
+# it exists so tests can compare the two and is not part of the public API.
+_ACTIVE_CELLS = True
+
 
 # ──────────────────────────────────────────────────────────────────────────
 def _make_scatter_map(i_full, j_full, ndof):
@@ -93,7 +98,12 @@ def _boundary(nelx, nely, nelz, obstacle_mask, force_field, support_mask, solid_
     return obstacle_mask, design_nele, ndof, F, free, fixed
 
 
-def _evaluator(shape, rmin, obstacle_mask, solid_mask, ndof, F, free, use_gpu, weights=None):
+def _evaluator(
+    shape, rmin, obstacle_mask, solid_mask, ndof, F, free, use_gpu, weights=None,
+    active_cells=True,
+):
+    """Build the evaluator. active_cells=False keeps excluded cells in K and the
+    filter, for callers that evaluate designs with material in excluded cells."""
     nely, nelx, nelz = shape
     gpu = HAS_CUPY and use_gpu
     if use_gpu and not gpu:
@@ -101,23 +111,54 @@ def _evaluator(shape, rmin, obstacle_mask, solid_mask, ndof, F, free, use_gpu, w
     solver, solver_name = get_solver(gpu)
     xp = cp if gpu else np
     logger.info("Linear solver: %s", solver_name)
-    H, Hs = build_filter(nelx, nely, nelz, rmin)
-    if weights is not None:
-        # Finite cell weighting: filtered = H (w x) / H (w (1 - solid)). Scaling
-        # the columns of H carries the weights through the filter and its adjoint.
-        H = (H @ sp.diags(weights.ravel(order="F"))).tocsr()
-        Hs = np.asarray(H.sum(axis=1)).ravel()
-    # Remove passive cells from the filter average. Obstacles retain their
-    # legacy zero weights in the numerator and full weights in the denominator.
-    if solid_mask is not None:
-        Hs = H @ (~solid_mask).ravel(order="F").astype(float)
-        Hs[solid_mask.ravel(order="F")] = 1.0
-    if weights is not None:
-        # Excluded rows can have no weighted neighbour; their output is overwritten.
-        Hs[Hs == 0] = 1.0
-    edof, rows, cols = build_edof(nelx, nely, nelz)
-    i, j, scatter = _make_scatter_map(rows - 1, cols - 1, ndof)
+    cells = None
+    if active_cells and _ACTIVE_CELLS and obstacle_mask.any():
+        # Excluded cells would only add Emin stiffness. Drop them from K, the
+        # free DOFs and the filter. Nodes touched by no active cell carry no
+        # load (checked in _boundary) and leave the system.
+        active = ~obstacle_mask
+        cells = np.flatnonzero(active.ravel(order="F"))
+        available = np.repeat(incident_nodes(active).ravel(order="F"), 3)
+        free = free[available[free]]
+        H, Hs = build_filter(nelx, nely, nelz, rmin, active=active)
+        if weights is not None:
+            # Same products as the column scaling below, without a second copy.
+            H.data *= weights.ravel(order="F")[H.indices]
+            Hs = np.asarray(H.sum(axis=1)).ravel()
+        if solid_mask is not None:
+            # Hs already sums every in-box neighbour, excluded ones included,
+            # which matches H @ (~solid) of the full-box filter.
+            solid = solid_mask.ravel(order="F").astype(float)
+            Hs = H @ (1.0 - solid) if weights is not None else Hs - H @ solid
+            Hs[solid_mask.ravel(order="F")] = 1.0
+        if weights is not None:
+            Hs[Hs == 0] = 1.0
+    else:
+        H, Hs = build_filter(nelx, nely, nelz, rmin)
+        if weights is not None:
+            # Finite cell weighting: filtered = H (w x) / H (w (1 - solid)). Scaling
+            # the columns of H carries the weights through the filter and its adjoint.
+            H = (H @ sp.diags(weights.ravel(order="F"))).tocsr()
+            Hs = np.asarray(H.sum(axis=1)).ravel()
+        # Remove passive cells from the filter average. Obstacles retain their
+        # legacy zero weights in the numerator and full weights in the denominator.
+        if solid_mask is not None:
+            Hs = H @ (~solid_mask).ravel(order="F").astype(float)
+            Hs[solid_mask.ravel(order="F")] = 1.0
+        if weights is not None:
+            # Excluded rows can have no weighted neighbour; their output is overwritten.
+            Hs[Hs == 0] = 1.0
+    logger.info(
+        "Assembled cells: %d of %d, free DOFs: %d, filter entries: %d",
+        nelx * nely * nelz if cells is None else cells.size, nelx * nely * nelz, free.size, H.nnz,
+    )
+    edof, rows, cols = build_edof(nelx, nely, nelz, cells)
+    rows -= 1
+    cols -= 1
+    i, j, scatter = _make_scatter_map(rows, cols, ndof)
     del rows, cols
+    if i.size < 2**31:
+        scatter = scatter.astype(np.int32)
     K = sp.csr_matrix((np.zeros(i.size), (i, j)), shape=(ndof, ndof))
     del i, j
     if gpu:
@@ -141,6 +182,7 @@ def _evaluator(shape, rmin, obstacle_mask, solid_mask, ndof, F, free, use_gpu, w
         obstacle_mask=mask,
         weights=None if weights is None else xp.asarray(weights),
         xp=xp,
+        cells=None if cells is None else xp.asarray(cells),
     )
     del scatter, edof
     return ev, solver_name

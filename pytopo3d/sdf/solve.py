@@ -8,8 +8,8 @@ import numpy as np
 
 from pytopo3d.core.optimizer import top3d
 from pytopo3d.sdf.discretize import Discretization
-from pytopo3d.sdf.fields import GridField, intersection
-from pytopo3d.sdf.redistance import density_field, distance_from_density
+from pytopo3d.sdf.fields import GridField, intersection, union
+from pytopo3d.sdf.redistance import density_field, distance_from_density, smooth_distance_from_density
 
 
 @dataclass
@@ -49,6 +49,32 @@ class Result:
         kept, because the cut is a max with the original field, not a resample.
         """
         return intersection(self.distance_field(**kwargs), self.discretization.available)
+
+    def smooth_distance_field(self, *, level: float = 0.5, spacing=None, padding: int = 2,
+                              order: int = 2) -> GridField:
+        """Distance to the level set of a quintic B-spline of the density.
+
+        Cells the solver held (excluded or kept solid) are filled harmonically
+        from the design cells first, so no voxel mask reaches the surface.
+        """
+        d = self.discretization
+        fixed = d.obstacle_mask if d.solid_mask is None else (d.obstacle_mask | d.solid_mask)
+        return smooth_distance_from_density(self.density, self.frame, fixed=fixed, level=level,
+                                            spacing=spacing, padding=padding, order=order)
+
+    def smooth_body(self, distance=None, **kwargs):
+        """The smooth optimized body cut to the design space, joined to the exact kept-in bodies.
+
+        The kept-in regions enter through their own input fields, not through
+        their cells, so rings and seats keep their exact surfaces.
+        """
+        d = self.discretization
+        if distance is None:
+            distance = self.smooth_distance_field(**kwargs)
+        body = intersection(distance, d.available)
+        if d.kept is not None:
+            body = union(body, intersection(d.kept, d.available))
+        return body
 
 
 def solve(

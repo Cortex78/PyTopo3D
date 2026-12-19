@@ -15,6 +15,10 @@ class ComplianceEvaluator:
     structure, loads, supports, the density filter, and the obstacle mask) is built once
     and held. ``evaluate`` is then called per iteration with the current physical density
     and penalization.
+
+    ``cells``, if given, lists the F-order indices of the active elements. Then
+    ``edofMat`` and ``dup2uniq`` cover those elements only, the stiffness is
+    assembled from them alone, and excluded elements carry no energy.
     """
 
     def __init__(
@@ -36,6 +40,7 @@ class ComplianceEvaluator:
         Emin: float = 1e-9,
         weights=None,
         xp=np,
+        cells=None,
     ) -> None:
         self.xp = xp
         self.KE = KE
@@ -54,6 +59,8 @@ class ComplianceEvaluator:
         self.Emin = Emin
         # Material fraction of each cell (finite cell method), or None for full cells.
         self.weights = weights
+        # F-order indices of the assembled elements, or None for every element.
+        self.cells = cells
 
     def _adjoint(self, field):
         """Pull a physical derivative back through M D^-1 H M."""
@@ -70,7 +77,10 @@ class ComplianceEvaluator:
             modulus = self.Emin + delta * xPhys**penal
         else:
             modulus = self.Emin + delta * self.weights * xPhys**penal
-        values = xp.kron(modulus.ravel(order="F"), self.KE.ravel())
+        stiffness = modulus.ravel(order="F")
+        if self.cells is not None:
+            stiffness = stiffness[self.cells]
+        values = xp.kron(stiffness, self.KE.ravel())
         self.K.data.fill(0)
         xp.add.at(self.K.data, self.dup2uniq, values)
         free = self.freedofs0
@@ -90,7 +100,12 @@ class ComplianceEvaluator:
             raise RuntimeError(f"Linear solve failed: relative residual {residual:.3g}")
         u = xp.zeros(self.ndof)
         u[free] = uf
-        energy = element_compliance(u, self.edofMat, self.KE).reshape(self.shape, order="F")
+        energy = element_compliance(u, self.edofMat, self.KE)
+        if self.cells is not None:
+            full = xp.zeros(modulus.size)
+            full[self.cells] = energy
+            energy = full
+        energy = energy.reshape(self.shape, order="F")
         c = float((modulus * energy).sum())
         if not np.isfinite(c) or c <= 0:
             raise RuntimeError(f"Invalid compliance: {c}. Check boundary conditions and rescale extreme loads.")

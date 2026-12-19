@@ -86,6 +86,7 @@ class Discretization:
     solid_mask: Optional[np.ndarray]
     samples: int
     available: Callable = dataclass_field(repr=False)
+    kept: Optional[Callable] = dataclass_field(default=None, repr=False)
 
     @property
     def design_volume(self) -> float:
@@ -185,4 +186,5 @@ def discretize(
         solid_mask=solid,
         samples=samples,
         available=available,
+        kept=union(*keep_in) if keep_in else None,
     )

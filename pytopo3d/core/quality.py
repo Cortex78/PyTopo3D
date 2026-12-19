@@ -143,7 +143,10 @@ def assess_design(
         raise ValueError("Physical density violates the supplied masks")
     interfaces = _interfaces(rho.shape, free, fixed, force)
     # rmin=1 is the identity. No new mapping of the physical field is applied.
-    ev, solver = _evaluator(rho.shape, 1.0, obstacle, None, ndof, force, free, use_gpu)
+    # The full box is kept: an exported STL can put material in excluded cells.
+    ev, solver = _evaluator(
+        rho.shape, 1.0, obstacle, None, ndof, force, free, use_gpu, active_cells=False
+    )
     physical = _solve(ev, rho, penal)
     allowed = rho[~obstacle]
     physical.update(

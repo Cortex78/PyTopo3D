@@ -74,47 +74,27 @@ def build_force_vector(
                 f"but expected {expected_shape}"
             )
 
-        # Iterate through each element and distribute its force to its 8 nodes
-        for elz in range(nelz):
-            for elx in range(nelx):
-                for ely in range(nely):
-                    element_force = force_field[ely, elx, elz, :]
-
-                    # Skip if force is zero for this element
-                    if not np.any(element_force):
-                        continue
-
-                    # Distribute force to the 8 corner nodes
-                    force_per_node = element_force / 8.0
-
-                    # Loop over the 8 local corners (relative coordinates dx, dy, dz in {0, 1})
-                    for dz in [0, 1]:
-                        for dx in [0, 1]:
-                            for dy in [0, 1]:
-                                # Global coordinates of the node
-                                ix = elx + dx
-                                iy = ely + dy
-                                iz = elz + dz
-
-                                # Calculate 0-based global node index (Fortran order)
-                                nid = (
-                                    iy + ix * (nely + 1) + iz * (nelx + 1) * (nely + 1)
-                                )
-
-                                # Calculate 0-based global DOF indices
-                                dof_x = 3 * nid
-                                dof_y = 3 * nid + 1
-                                dof_z = 3 * nid + 2
-
-                                # Add force contribution to the global force vector F
-                                # Ensure DOFs are within bounds (although they should be
-                                # if nid is calculated correctly)
-                                if dof_x < ndof:
-                                    F[dof_x] += force_per_node[0]
-                                if dof_y < ndof:
-                                    F[dof_y] += force_per_node[1]
-                                if dof_z < ndof:
-                                    F[dof_z] += force_per_node[2]
+        # Distribute each loaded element's force equally to its 8 corner nodes.
+        # Contributions are added in the original loop order (elements in
+        # F order, then corners dz, dx, dy) so the sums are bit-for-bit those
+        # of the former per-element loop.
+        loaded = np.flatnonzero(np.any(force_field != 0, axis=3).ravel(order="F"))
+        if loaded.size:
+            ely = loaded % nely
+            elx = (loaded // nely) % nelx
+            elz = loaded // (nely * nelx)
+            corners = [(dz, dx, dy) for dz in (0, 1) for dx in (0, 1) for dy in (0, 1)]
+            nid = np.stack(
+                [
+                    (ely + dy) + (elx + dx) * (nely + 1) + (elz + dz) * (nelx + 1) * (nely + 1)
+                    for dz, dx, dy in corners
+                ],
+                axis=1,
+            )  # (n_loaded, 8)
+            per_node = force_field[ely, elx, elz, :] / 8.0  # (n_loaded, 3)
+            dofs = 3 * nid[:, :, None] + np.arange(3)  # (n_loaded, 8, 3)
+            values = np.broadcast_to(per_node[:, None, :], dofs.shape)
+            np.add.at(F, dofs.ravel(), values.ravel())
 
     return F
 
@@ -186,7 +166,7 @@ def build_supports(
 
 
 def build_edof(
-    nelx: int, nely: int, nelz: int
+    nelx: int, nely: int, nelz: int, cells: Optional[np.ndarray] = None
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Build element DOF mapping and global assembly indices (iK, jK).
@@ -200,6 +180,10 @@ def build_edof(
     ----------
     nelx, nely, nelz : int
         Number of elements in x, y, z directions.
+    cells : ndarray of int, optional
+        F-order indices of the elements to include, ascending. The rows of
+        edofMat and the blocks of iK, jK then follow these cells only, so the
+        stiffness structure covers active cells alone. None includes all.
 
     Returns
     -------
@@ -216,6 +200,8 @@ def build_edof(
     # Get the node number for the 'bottom-front-left' corner of each element
     # (iy=0, ix=0, iz=0 local coords relative to element)
     edofVec_node_ids = nodenrs[:-1, :-1, :-1].ravel(order="F")
+    if cells is not None:
+        edofVec_node_ids = edofVec_node_ids[cells]
 
     # Get the 1-based DOF index for the first DOF (x-direction) of the first node
     edofVec = (
