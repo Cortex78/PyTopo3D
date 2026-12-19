@@ -229,7 +229,10 @@ def test_scattered_point_maps_are_refused(tmp_path):
 
 
 def test_vdb_level_set_round_trip_and_openvdb_convention(tmp_path):
-    vdb = pytest.importorskip("openvdb")
+    try:
+        vdb = io._openvdb()
+    except ImportError:
+        pytest.skip("OpenVDB Python module not installed")
     frame = sdf.Frame((-3, -2, -1), 0.2, (30, 25, 20))
     sphere = sdf.sphere((0.1, 0.3, 0.9), 1.7)
     field = sdf.sample(sphere, frame)

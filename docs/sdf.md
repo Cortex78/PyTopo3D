@@ -101,13 +101,26 @@ With OpenVDB 14 from conda-forge, a level set written and read back kept
 the sign at every test point and matched to float32 wherever all eight
 trilinear neighbours lie inside the stored band. OpenVDB's own
 `createLevelSetSphere`, read through `io.read_vdb`, matched the exact sphere
-within 0.0021 for a 0.1 voxel.
+within 0.0021 for a 0.1 voxel. OpenVDB 11 names the module `pyopenvdb`;
+`io` accepts either name. On Windows, use conda-forge's OpenBLAS
+(`libblas=*=*openblas`): with the default MKL build, NumPy matrix products
+in the same process crashed.
+
+## Reading the fields in nTop
+
+Measured with nTop 6.6.2 on a sphere of radius 10 mm sampled at 1 mm, at 40
+test points through `evaluate_field`.
+
+| Route | Chain | Result |
+|---|---|---|
+| OpenVDB level set | `import_voxel_grid[1.1.0]` (mm), `implicit_from_voxel_grid[1.1.0]` | Samples are placed at `origin + spacing * (i, j, k)`, with no half-voxel shift. A 3-voxel band is enough: nTop returns distances far from the band identical to those from a 30-voxel band. The body is smaller by a bias that grows as the square of the spacing: 0.009, 0.038 and 0.150 mm at 0.5, 1 and 2 mm. Maximum error 0.063 mm at 1 mm. Write with OpenVDB 11: nTop warns on the version 225 files that OpenVDB 14 writes, though it reads them. |
+| CSV point map | `import_real_point_map` (mm), `field_from_point_map[1.1.0]` with interpolation 4 | Samples are placed at their coordinates and interpolated trilinearly: within 0.010 mm of `GridField`. Values are returned without units, multiplied by the block's Scale input. Interpolation 0 to 2 return the nearest sample, and 3 returns zero. |
 
 ## Not verified
 
-- Whether nTop reads these point maps and VDB grids, and which sample
-  placement it assumes. Probe `import_real_point_map`, `import_voxel_grid`
-  and `implicit_from_voxel_grid` on an analytic sphere first.
+- The VDB bias at other curvatures, and the volume of the imported body.
+- The point-map field used where nTop expects an implicit body, and the
+  units nTop then gives its values.
 - Accuracy of occupancy for very thin walls below one subcell.
 - Performance on large grids. The SciPy solver dominates, as in the legacy path.
 - Every solver limit in [limitations](limitations.md) still applies:

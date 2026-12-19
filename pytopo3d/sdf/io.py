@@ -87,11 +87,14 @@ def read_point_map(path, *, units="mm", outside=np.inf, rtol=1e-6) -> GridField:
 def _openvdb():
     try:
         import openvdb
-    except ImportError as exc:
-        raise ImportError(
-            "OpenVDB exchange uses the openvdb Python module, distributed by "
-            "conda-forge: `conda install -c conda-forge openvdb`."
-        ) from exc
+    except ImportError:
+        try:  # OpenVDB 11 and earlier name the module pyopenvdb
+            import pyopenvdb as openvdb
+        except ImportError as exc:
+            raise ImportError(
+                "OpenVDB exchange uses the openvdb Python module, distributed by "
+                "conda-forge: `conda install -c conda-forge openvdb`."
+            ) from exc
     return openvdb
 
 
@@ -122,7 +125,9 @@ def write_vdb(path, field: GridField, *, name="sdf", grid_class="level_set", hal
     else:
         raise ValueError("grid_class must be 'level_set' or 'fog'")
     transform = vdb.createLinearTransform(voxelSize=field.spacing)
-    transform.postTranslate(tuple(float(v) for v in field.origin))
+    # OpenVDB 11 exposes the post-translation as translate()
+    translate = getattr(transform, "postTranslate", None) or transform.translate
+    translate(tuple(float(v) for v in field.origin))
     grid.transform = transform
     grid.name = name
     vdb.write(str(path), grids=[grid])
