@@ -113,12 +113,13 @@ test points through `evaluate_field`.
 
 | Route | Chain | Result |
 |---|---|---|
-| OpenVDB level set | `import_voxel_grid[1.1.0]` (mm), `implicit_from_voxel_grid[1.1.0]` | Samples are placed at `origin + spacing * (i, j, k)`, with no half-voxel shift. A 3-voxel band is enough: nTop returns distances far from the band identical to those from a 30-voxel band. The body is smaller by a bias that grows as the square of the spacing: 0.009, 0.038 and 0.150 mm at 0.5, 1 and 2 mm. Maximum error 0.063 mm at 1 mm. Write with OpenVDB 11: nTop warns on the version 225 files that OpenVDB 14 writes, though it reads them. |
+| OpenVDB level set | `import_voxel_grid[1.1.0]` (mm), `implicit_from_voxel_grid[1.1.0]` | Samples are placed at `origin + spacing * (i, j, k)`, with no half-voxel shift. A 3-voxel band is enough: nTop returns distances far from the band identical to those from a 30-voxel band. nTop smooths the samples: the level set moves inward by `0.18 h^2 K`, where `K = k1 + k2` is the sum of principal curvatures (residual 0.0034 mm over spheres, cylinders, a plane and voids at h = 0.5 and 1 mm). It is zero on a plane, and a void shrinks as a convex body does. `io.write_vdb(..., smoothing_compensation=io.NTOP_VDB_SMOOTHING)` writes `phi - 0.1845 * laplace(phi)` (discrete Laplacian in voxel units, linear extension at the lattice boundary), which cancels the mean bias: through nTop, 0.144 mm became -0.003 mm on a sphere of radius 2.5 h, and the plane stayed exact. The scatter that remains depends on the lattice and falls with R/h: 0.035 mm at R = 2.5 h, 0.008 mm at R = 10 h. Write with OpenVDB 11: nTop warns on the version 225 files that OpenVDB 14 writes, though it reads them. |
 | CSV point map | `import_real_point_map` (mm), `field_from_point_map[1.1.0]` with interpolation 4 | Samples are placed at their coordinates and interpolated trilinearly: within 0.010 mm of `GridField`. Values are returned without units, multiplied by the block's Scale input. Interpolation 0 to 2 return the nearest sample, and 3 returns zero. |
 
 ## Not verified
 
-- The VDB bias at other curvatures, and the volume of the imported body.
+- The VDB bias at edges, corners and walls thinner than about four voxels,
+  and the volume of the imported body.
 - The point-map field used where nTop expects an implicit body, and the
   units nTop then gives its values.
 - Accuracy of occupancy for very thin walls below one subcell.

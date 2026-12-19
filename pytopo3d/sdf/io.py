@@ -98,7 +98,36 @@ def _openvdb():
     return openvdb
 
 
-def write_vdb(path, field: GridField, *, name="sdf", grid_class="level_set", half_width=3.0) -> Path:
+# Measured with nTop 6.6.2: implicit_from_voxel_grid moves a level set inward
+# by about NTOP_VDB_SMOOTHING * h^2 * (k1 + k2), k1 + k2 the sum of principal
+# curvatures (spheres, cylinders, a plane and voids, h = 0.5 and 1 mm).
+NTOP_VDB_SMOOTHING = 0.1845
+
+
+def compensate_smoothing(values, coefficient):
+    """Return ``values - coefficient * laplace(values)``.
+
+    The Laplacian is the discrete 7-point one in voxel units, so for a signed
+    distance sampled at spacing h it approximates h^2 (k1 + k2) at the surface.
+    A reader that smooths by ``coefficient * h^2 * (k1 + k2)`` then returns the
+    original zero level set on average. On planes the correction is zero.
+    Edges, corners and walls thinner than a few voxels are not covered.
+    """
+    from scipy import ndimage
+
+    values = np.asarray(values, dtype=float)
+    if not np.isfinite(values).all():
+        raise ValueError("smoothing compensation needs finite samples")
+    if coefficient == 0:
+        return values.copy()
+    # Odd reflection extends the field linearly past the lattice, so the
+    # boundary layer sees no false curvature.
+    padded = np.pad(values, 1, mode="reflect", reflect_type="odd")
+    return values - coefficient * ndimage.laplace(padded)[1:-1, 1:-1, 1:-1]
+
+
+def write_vdb(path, field: GridField, *, name="sdf", grid_class="level_set", half_width=3.0,
+              smoothing_compensation=0.0) -> Path:
     """Write a float grid whose voxel (i, j, k) holds sample (i, j, k).
 
     The linear transform places index (i, j, k) at origin + spacing * (i, j, k),
@@ -106,9 +135,18 @@ def write_vdb(path, field: GridField, *, name="sdf", grid_class="level_set", hal
     narrow band |phi| < half_width * spacing active, stores the background
     half_width * spacing and sign-fills the interior. A fog volume stores every
     value with background 0.
+
+    ``smoothing_compensation`` pre-corrects a level set for a reader that
+    smooths it; see ``compensate_smoothing``. Pass ``NTOP_VDB_SMOOTHING`` for
+    nTop's ``implicit_from_voxel_grid``.
     """
     vdb = _openvdb()
-    values = np.ascontiguousarray(field.values, dtype=np.float32)
+    values = field.values
+    if smoothing_compensation:
+        if grid_class != "level_set":
+            raise ValueError("smoothing compensation applies to level sets only")
+        values = compensate_smoothing(values, smoothing_compensation)
+    values = np.ascontiguousarray(values, dtype=np.float32)
     if grid_class == "level_set":
         background = float(half_width * field.spacing)
         if not half_width > 0:

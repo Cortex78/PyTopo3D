@@ -253,6 +253,21 @@ def test_vdb_level_set_round_trip_and_openvdb_convention(tmp_path):
     assert checks.compare(reference, exact, q)["max"] < 0.1 * 0.1
 
 
+def test_smoothing_compensation_follows_the_curvature_sum():
+    c = io.NTOP_VDB_SMOOTHING
+    h, radius = 0.5, 4.0
+    frame = sdf.Frame.from_bounds((-6, -6, -6), (6, 6, 6), h)
+    sphere = sdf.sample(sdf.sphere((0.13, -0.07, 0.21), radius), frame)
+    shift = io.compensate_smoothing(sphere.values, c) - sphere.values
+    surface = np.abs(sphere.values) < h
+    # On a sphere the 7-point Laplacian is h^2 * 2 / r, r the distance to the centre.
+    np.testing.assert_allclose(shift[surface].mean(), -c * h**2 * 2 / radius, rtol=0.05)
+    plane = sdf.sample(sdf.half_space((0, 0, 0.3), (0, 0, 1)), frame)
+    np.testing.assert_allclose(io.compensate_smoothing(plane.values, c), plane.values, atol=1e-12)
+    with pytest.raises(ValueError):
+        io.compensate_smoothing(np.array([[[0.0, np.inf]]]), c)
+
+
 def test_bracket_example_writes_fields(tmp_path, monkeypatch):
     pytest.importorskip("skfmm")
     import runpy
